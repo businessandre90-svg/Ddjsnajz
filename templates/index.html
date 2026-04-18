@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chasseur Proprete — Entreprises de nettoyage sans site</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">✦</div>
+      <div>
+        <div class="brand-title">CHASSEUR</div>
+        <div class="brand-sub">PROPRETÉ</div>
+      </div>
+    </div>
+    <nav>
+      <a class="nav-item active" href="#"><span>◉</span> Annonces</a>
+      <a class="nav-item" href="#"><span>♡</span> Favoris</a>
+      <a class="nav-item" href="#"><span>◐</span> Simulateur</a>
+      <a class="nav-item" href="#"><span>▤</span> Mes projets</a>
+      <a class="nav-item" href="#"><span>?</span> Contact</a>
+      <a class="nav-item" href="#"><span>€</span> Bonus</a>
+    </nav>
+    <div class="sidebar-footer">
+      <a href="#">⚙ Préférences</a>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1>Annonces (<span id="count">0</span>)</h1>
+      <div class="view-toggle">
+        <button id="view-list" class="toggle"><span>☰</span> Liste</button>
+        <button id="view-map" class="toggle active"><span>◎</span> Carte</button>
+      </div>
+    </header>
+
+    <section class="filters">
+      <label>
+        <span>Recherche:</span>
+        <input id="f-q" type="text" placeholder="Nom, ville…" />
+      </label>
+      <label>
+        <span>Région:</span>
+        <select id="f-region"><option value="">Toutes</option></select>
+      </label>
+      <label>
+        <span>Sans site:</span>
+        <select id="f-nosite">
+          <option value="1" selected>Oui</option>
+          <option value="0">Tous</option>
+        </select>
+      </label>
+      <button id="reset" class="reset">Réinitialiser</button>
+    </section>
+
+    <section class="content">
+      <div id="list" class="list"></div>
+      <div id="map" class="map"></div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
