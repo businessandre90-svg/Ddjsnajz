@@ -26,6 +26,7 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS companies (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                siren TEXT UNIQUE,
                 name TEXT NOT NULL,
                 phone TEXT,
                 city TEXT,
@@ -36,8 +37,7 @@ def init_db() -> None:
                 longitude REAL,
                 website TEXT,
                 source TEXT,
-                scraped_at TEXT,
-                UNIQUE(name, city, phone)
+                scraped_at TEXT
             )
             """
         )
@@ -57,10 +57,11 @@ def seed_if_empty() -> None:
             conn.execute(
                 """
                 INSERT OR IGNORE INTO companies
-                (name, phone, city, postal_code, region, address, latitude, longitude, website, source, scraped_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (siren, name, phone, city, postal_code, region, address, latitude, longitude, website, source, scraped_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    row.get("siren"),
                     row.get("name"),
                     row.get("phone"),
                     row.get("city"),

@@ -34,7 +34,17 @@ UA = (
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 )
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_MIRRORS = [
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
+]
+
+# Official French government company search (SIRENE data, public, no key).
+SIRENE_URL = "https://recherche-entreprises.api.gouv.fr/search"
+# NAF codes for cleaning activities.
+NAF_CLEANING = ["81.21Z", "81.22Z", "81.29A", "81.29B"]
 
 # Rough region lookup by lat/lon using département prefix on postal codes.
 DEPT_TO_REGION = {
@@ -86,13 +96,15 @@ def upsert(conn: sqlite3.Connection, rows: Iterable[dict]) -> int:
     n = 0
     for row in rows:
         try:
+            before = conn.total_changes
             conn.execute(
                 """
                 INSERT OR IGNORE INTO companies
-                (name, phone, city, postal_code, region, address, latitude, longitude, website, source, scraped_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (siren, name, phone, city, postal_code, region, address, latitude, longitude, website, source, scraped_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    row.get("siren"),
                     row.get("name"),
                     row.get("phone"),
                     row.get("city"),
@@ -106,7 +118,7 @@ def upsert(conn: sqlite3.Connection, rows: Iterable[dict]) -> int:
                     row.get("scraped_at") or datetime.utcnow().isoformat(timespec="seconds"),
                 ),
             )
-            n += conn.total_changes and 1 or 0
+            n += conn.total_changes - before
         except sqlite3.Error as exc:
             print(f"sqlite error: {exc}", file=sys.stderr)
     conn.commit()
@@ -118,28 +130,43 @@ def upsert(conn: sqlite3.Connection, rows: Iterable[dict]) -> int:
 # ---------------------------------------------------------------------------
 
 OVERPASS_QUERY = """
-[out:json][timeout:120];
+[out:json][timeout:180];
 area["ISO3166-1"="FR"][admin_level=2]->.fr;
 (
-  node["shop"="cleaning"](area.fr);
-  node["office"="cleaning"](area.fr);
-  node["craft"="cleaning"](area.fr);
-  node["amenity"="cleaning"](area.fr);
+  nwr["shop"="cleaning"](area.fr);
+  nwr["office"="cleaning"](area.fr);
+  nwr["craft"="cleaning"](area.fr);
+  nwr["amenity"="cleaning"](area.fr);
+  nwr["office"="company"]["company"~"clean|nettoy|propret",i](area.fr);
+  nwr["name"~"nettoyage|propreté|propret ",i]["office"](area.fr);
+  nwr["name"~"nettoyage|propreté|propret ",i]["shop"](area.fr);
+  nwr["name"~"^(Net\\.?|Clean|Propreté|Nettoyage)",i](area.fr);
 );
 out center tags;
 """
 
 
 def fetch_overpass() -> list[dict]:
-    print("Querying Overpass API…")
-    resp = requests.post(
-        OVERPASS_URL,
-        data={"data": OVERPASS_QUERY},
-        headers={"User-Agent": UA},
-        timeout=180,
-    )
-    resp.raise_for_status()
-    data = resp.json()
+    last_exc: Exception | None = None
+    data = None
+    for url in OVERPASS_MIRRORS:
+        print(f"Querying Overpass ({url})…")
+        try:
+            resp = requests.post(
+                url,
+                data={"data": OVERPASS_QUERY},
+                headers={"User-Agent": UA},
+                timeout=240,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            break
+        except (requests.RequestException, ValueError) as exc:
+            print(f"  failed: {exc}")
+            last_exc = exc
+            continue
+    if data is None:
+        raise RuntimeError(f"All Overpass mirrors failed (last: {last_exc})")
     now = datetime.utcnow().isoformat(timespec="seconds")
     rows = []
     for el in data.get("elements", []):
@@ -147,6 +174,11 @@ def fetch_overpass() -> list[dict]:
         name = tags.get("name")
         if not name:
             continue
+        if el.get("type") == "node":
+            lat, lon = el.get("lat"), el.get("lon")
+        else:
+            center = el.get("center") or {}
+            lat, lon = center.get("lat"), center.get("lon")
         rows.append(
             {
                 "name": name,
@@ -158,8 +190,8 @@ def fetch_overpass() -> list[dict]:
                     for x in (tags.get("addr:housenumber"), tags.get("addr:street"))
                     if x
                 ) or None,
-                "latitude": el.get("lat"),
-                "longitude": el.get("lon"),
+                "latitude": lat,
+                "longitude": lon,
                 "website": tags.get("website") or tags.get("contact:website"),
                 "source": "overpass",
                 "scraped_at": now,
@@ -167,6 +199,94 @@ def fetch_overpass() -> list[dict]:
         )
     print(f"  received {len(rows)} companies")
     return rows
+
+
+# ---------------------------------------------------------------------------
+# data.gouv.fr — Recherche d'Entreprises (SIRENE)
+# ---------------------------------------------------------------------------
+
+
+def fetch_sirene(
+    naf_codes: list[str] | None = None,
+    max_pages: int = 100,
+    per_page: int = 25,
+    only_active: bool = True,
+    delay: float = 0.3,
+) -> list[dict]:
+    """Fetch real French cleaning companies from the public SIRENE API.
+
+    No API key needed. Returns up to ``max_pages * per_page`` results per
+    NAF code (the API caps pagination at 10 000 results; use several NAF
+    codes to broaden coverage).
+    """
+    naf_codes = naf_codes or NAF_CLEANING
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    session = requests.Session()
+    session.headers.update({"User-Agent": UA, "Accept": "application/json"})
+    seen_siren: set[str] = set()
+    out: list[dict] = []
+
+    for naf in naf_codes:
+        print(f"SIRENE: NAF {naf}")
+        for page in range(1, max_pages + 1):
+            params = {
+                "activite_principale": naf,
+                "page": page,
+                "per_page": per_page,
+            }
+            if only_active:
+                params["etat_administratif"] = "A"
+            try:
+                resp = session.get(SIRENE_URL, params=params, timeout=30)
+                resp.raise_for_status()
+                data = resp.json()
+            except (requests.RequestException, ValueError) as exc:
+                print(f"  page {page} failed: {exc}")
+                break
+
+            results = data.get("results", [])
+            if not results:
+                break
+
+            for r in results:
+                siren = r.get("siren")
+                if not siren or siren in seen_siren:
+                    continue
+                seen_siren.add(siren)
+                siege = r.get("siege") or {}
+                lat = siege.get("latitude")
+                lon = siege.get("longitude")
+                try:
+                    lat = float(lat) if lat else None
+                    lon = float(lon) if lon else None
+                except (TypeError, ValueError):
+                    lat = lon = None
+                city = siege.get("libelle_commune")
+                if city:
+                    city = city.title()
+                out.append(
+                    {
+                        "name": r.get("nom_complet") or r.get("nom_raison_sociale"),
+                        "phone": None,  # not in public SIRENE data
+                        "city": city,
+                        "postal_code": siege.get("code_postal"),
+                        "address": (siege.get("adresse") or "").strip() or None,
+                        "latitude": lat,
+                        "longitude": lon,
+                        "website": None,
+                        "source": f"sirene:{naf}",
+                        "scraped_at": now,
+                        "region": region_from_postal(siege.get("code_postal")),
+                        "siren": siren,
+                    }
+                )
+            total_pages = data.get("total_pages") or 1
+            if page >= total_pages:
+                break
+            time.sleep(delay)
+        print(f"  cumulative: {len(out)} companies")
+
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +367,10 @@ def main() -> None:
 
     sub.add_parser("overpass", help="Fetch from OpenStreetMap Overpass")
 
+    sp = sub.add_parser("sirene", help="Fetch real French cleaning companies (SIRENE)")
+    sp.add_argument("--max-pages", type=int, default=100)
+    sp.add_argument("--per-page", type=int, default=25)
+
     pj = sub.add_parser("pagesjaunes", help="Scrape Pages Jaunes")
     pj.add_argument("--where", required=True, help="City or region, e.g. 'Paris'")
     pj.add_argument("--pages", type=int, default=3)
@@ -260,6 +384,7 @@ def main() -> None:
         """
         CREATE TABLE IF NOT EXISTS companies (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            siren TEXT UNIQUE,
             name TEXT NOT NULL,
             phone TEXT,
             city TEXT,
@@ -270,14 +395,15 @@ def main() -> None:
             longitude REAL,
             website TEXT,
             source TEXT,
-            scraped_at TEXT,
-            UNIQUE(name, city, phone)
+            scraped_at TEXT
         )
         """
     )
 
     if args.cmd == "overpass":
         rows = fetch_overpass()
+    elif args.cmd == "sirene":
+        rows = fetch_sirene(max_pages=args.max_pages, per_page=args.per_page)
     else:
         rows = fetch_pagesjaunes(args.where, args.pages, args.delay)
 

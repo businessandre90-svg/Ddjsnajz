@@ -10,11 +10,13 @@ recherche texte.
   Scraper ces services peut entraîner le blocage de votre IP et des
   poursuites civiles.
 - Ce projet fournit :
-  1. **Overpass API (OpenStreetMap)** — source **légale et gratuite** (✅
-     recommandée par défaut).
-  2. Un scraper Pages Jaunes *best-effort* fourni pour usage éducatif /
-     responsable. Il sera bloqué par DataDome dans la plupart des cas ;
-     utilisez Overpass pour des résultats fiables à l'échelle de la France.
+  1. **API Recherche d'Entreprises (data.gouv.fr / SIRENE)** — source
+     **officielle, légale et gratuite** sans clé d'API. ✅ Par défaut.
+     Couvre toutes les entreprises françaises par code NAF
+     (81.21Z, 81.22Z, 81.29A, 81.29B = activités de nettoyage).
+  2. **Overpass API (OpenStreetMap)** — complément géographique.
+  3. Un scraper Pages Jaunes *best-effort* fourni pour usage éducatif /
+     responsable. Il sera bloqué par DataDome dans la plupart des cas.
 - Pour Google Maps, utilisez l'**API Places** officielle (payante) — ce
   projet n'y touche pas.
 - Respectez toujours le RGPD : les données de contact professionnelles
@@ -27,7 +29,10 @@ recherche texte.
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# Peupler la base via OpenStreetMap (recommandé) :
+# Peupler la base avec de VRAIES entreprises via SIRENE (recommandé) :
+python scraper.py sirene --max-pages 100
+
+# ou via OpenStreetMap (complément géo) :
 python scraper.py overpass
 
 # ou tenter Pages Jaunes pour une ville :
@@ -40,8 +45,14 @@ python app.py
 Puis ouvrir <http://localhost:5000>.
 
 Au premier démarrage, si la base est vide, le fichier `data/seed.json`
-(~35 entreprises de démo à travers la France) est inséré pour que
-l'interface soit immédiatement utilisable.
+(**2000 vraies entreprises de nettoyage** françaises, extraites
+de l'API SIRENE officielle) est inséré pour que l'interface soit
+immédiatement utilisable.
+
+**Note** : l'API SIRENE publique ne diffuse pas les numéros de téléphone
+ni les sites web individuels (ils ne font pas partie des champs
+opposables diffusibles). Pour ces infos, consulter la fiche SIREN sur
+<https://annuaire-entreprises.data.gouv.fr>.
 
 ## Architecture
 
